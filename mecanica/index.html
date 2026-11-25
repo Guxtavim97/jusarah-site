@@ -1775,7 +1775,7 @@ function montaOrcamento(o, a, pecas, cots, forn, nome, maoObra){
 
     (pct
       ? '<div class="rp-nota" style="margin-top:10px;border-left-color:#1B6E3B;background:#f2f9f4"><b>OBS:</b> '+
-        'como condição especial, será concedido ao cliente <b>'+String(pct).replace('.',',')+'% de desconto</b> '+
+        'como condição especial, será concedido ao cliente <b>'+Number(pct).toLocaleString('pt-BR',{maximumFractionDigits:2})+'% de desconto</b> '+
         'sobre o valor final deste orçamento, aplicável após a conclusão dos serviços — o que representa '+
         moeda(totalFinal * pct / 100)+', deixando o valor em <b>'+moeda(totalFinal * (1 - pct/100))+'</b>.</div>'
       : '')+
@@ -5234,8 +5234,10 @@ async function abreOS(id, scrollRestaurar){
         'Próxima revisão de 100 h prevista para 5.450 h.">'+esc(o.cobranca_observacoes||'')+'</textarea>',
       'Salvar', async function(){
         var r = await sb.from('manut_os').update({
-          cobranca_observacoes: $("cb-obs-tx").value.trim() || null }).eq('id', id);
+          cobranca_observacoes: $("cb-obs-tx").value.trim() || null }).eq('id', id).select('id');
         if(r.error){ toast(r.error.message,'err'); return false; }
+        /* com a OS encerrada o banco ignora o update sem dar erro: não dizer "salvo" à toa */
+        if(!r.data || !r.data.length){ toast('Não gravou: a OS está encerrada e o banco ainda não aceita mudança nela. Avise o Gustavo (correção pronta, falta aplicar).','err'); return false; }
         toast('Observações salvas ✓','ok'); recarrega(); return true;
       });
   };
@@ -6241,24 +6243,63 @@ async function abreOS(id, scrollRestaurar){
   };
   /* desconto final e observações extras do orçamento */
   if($("orc-cfg")) $("orc-cfg").onclick = function(){
+    /* subtotal igual ao do Resumo de Cobrança: serviços pelo cobrado + materiais */
+    var subCob = maoObra.reduce(function(t,m){ return t + (m.cortesia ? 0 : (m.valor != null ? Number(m.valor) : Number(m.horas||0)*Number(m.valor_hora||0))); }, 0) +
+                 pecas.reduce(function(t,p){ return t + Number(p.quantidade != null ? p.quantidade : 1) * Number(p.valor||0); }, 0);
+    var pct0 = o.orcamento_desconto_pct != null ? Number(o.orcamento_desconto_pct) : null;
+    var fechado = pct0 != null && Math.abs(pct0*100 - Math.round(pct0*100)) > 1e-6;   /* % que veio de um total fechado em R$ */
+    var r2 = function(v){ return Math.round(v*100)/100; };
     abreModal('Desconto e observações do orçamento',
       '<label class="blk">Desconto final (%)</label>'+
-      '<input class="in" id="oc-pct" type="text" inputmode="decimal" placeholder="ex.: 5" value="'+esc(o.orcamento_desconto_pct!=null?String(o.orcamento_desconto_pct).replace('.',','):'')+'">'+
+      '<input class="in" id="oc-pct" type="text" inputmode="decimal" placeholder="ex.: 5" value="'+esc(pct0!=null?Number(pct0).toLocaleString('pt-BR',{maximumFractionDigits:2}):'')+'">'+
+      '<label class="blk" style="margin-top:12px">ou feche o total a pagar em (R$)</label>'+
+      '<input class="in" id="oc-total" type="text" inputmode="decimal" placeholder="ex.: 23.000,00" value="'+(fechado?esc(fmtR(r2(subCob*(1-pct0/100))).replace(/^R\$\s*/,'')):'')+'">'+
+      '<div class="no" id="oc-prev" style="margin-top:6px"></div>'+
       '<div class="no" style="margin-top:6px">Sai no orçamento como <i>“será concedido 5% de desconto sobre o valor final, aplicável após a conclusão dos serviços”</i>. Deixe vazio para não oferecer.</div>'+
       '<label class="blk" style="margin-top:12px">Data do orçamento</label>'+
       '<input class="in" id="oc-data" type="date" value="'+esc(o.orcamento_data||'')+'">'+
       '<label class="blk" style="margin-top:12px">Observações adicionais</label>'+
       '<textarea class="in" id="oc-obs" rows="4" placeholder="algo específico desta OS — as cláusulas padrão de material e serviços terceirizados já saem no documento">'+esc(o.orcamento_obs||'')+'</textarea>',
       'Salvar', async function(){
-        var p = ($("oc-pct").value||'').trim().replace(',','.');
+        var q = descCalc();
+        if(q.erro){ toast(q.erro,'err'); return false; }
         var r = await sb.from('manut_os').update({
-          orcamento_desconto_pct: p?Number(p):null,
+          orcamento_desconto_pct: q.pct,
           orcamento_data: $("oc-data").value || null,
           orcamento_obs: $("oc-obs").value.trim() || null
-        }).eq('id', id);
+        }).eq('id', id).select('id');
         if(r.error){ toast(r.error.message,'err'); return false; }
+        if(!r.data || !r.data.length){ toast('Não gravou: a OS está encerrada e o banco ainda não aceita mudança nela. Avise o Gustavo (correção pronta, falta aplicar).','err'); return false; }
         toast('Salvo ✓','ok'); recarrega(); return true;
       });
+    /* lê o que foi digitado: o total em R$ manda; senão, o %. Número no formato brasileiro (23.000,50) */
+    function num(v){ v = String(v||'').trim().replace(/[R$\s]/g,''); if(!v) return null; if(v.indexOf(',')>=0) v = v.replace(/\./g,'').replace(',','.'); else if(/^\d{1,3}(\.\d{3})+$/.test(v)) v = v.replace(/\./g,''); var n = Number(v); return isFinite(n) ? n : NaN; }
+    function descCalc(){
+      var tot = num($("oc-total").value), p = num($("oc-pct").value);
+      if(tot != null){
+        if(isNaN(tot)) return { erro:'Total inválido. Ex.: 23.000,00' };
+        if(!(subCob > 0)) return { erro:'Lance os serviços antes de fechar o total.' };
+        if(tot <= 0 || tot >= subCob) return { erro:'O total fechado tem que ser menor que o subtotal ('+fmtR(subCob)+').' };
+        return { pct: (subCob - tot) / subCob * 100 };
+      }
+      if(p == null) return { pct:null };
+      if(isNaN(p) || p < 0 || p >= 100) return { erro:'Desconto (%) inválido.' };
+      /* mantém o % exato que já estava salvo se a pessoa não mexeu no número */
+      if(pct0 != null && Math.abs(r2(pct0) - p) < 1e-9) return { pct:pct0 };
+      return { pct:p };
+    }
+    function prev(){
+      var q = descCalc(), el = $("oc-prev"); if(!el) return;
+      if(q.erro){ el.innerHTML = '<span style="color:#ff9a8a">'+esc(q.erro)+'</span>'; return; }
+      var d = q.pct ? r2(subCob*q.pct/100) : 0;
+      el.innerHTML = 'Subtotal '+fmtR(subCob)+(d?' · desconto '+fmtR(d):'')+' · <b>total a pagar '+fmtR(r2(subCob-d))+'</b>';
+    }
+    setTimeout(function(){
+      ['oc-pct','oc-total'].forEach(function(k){ var e = $(k); if(e) e.addEventListener('input', function(){
+        if(k==='oc-pct' && $("oc-total").value) $("oc-total").value = '';
+        prev(); }); });
+      prev();
+    }, 0);
   };
   document.querySelectorAll('.mo-del').forEach(function(b){
     b.onclick = async function(){

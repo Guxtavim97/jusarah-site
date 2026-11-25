@@ -566,7 +566,7 @@ function desenha(d){
 
       (pctD
         ? '<div class="nota" style="background:rgba(46,156,90,.10);border-color:rgba(46,156,90,.35)"><b>Condição especial:</b> '+
-          pctD+'% de desconto sobre o valor final, aplicável após a conclusão dos serviços — '+
+          Number(pctD).toLocaleString('pt-BR',{maximumFractionDigits:2})+'% de desconto sobre o valor final, aplicável após a conclusão dos serviços — '+
           R$(totalOrc*pctD/100)+', deixando o valor em <b>'+R$(totalOrc*(1-pctD/100))+'</b>.</div>'
         : '')+
 
