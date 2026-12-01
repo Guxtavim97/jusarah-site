@@ -3439,9 +3439,33 @@ $("btn-novo-prop").onclick = function(){
 };
 
 /* ficha do proprietário: dados, contatos e a frota dele */
+/* documentos do cliente (proprietário/operador): Sintegra, cartão CNPJ, contrato... */
+var PROP_DOC_TIPOS = [
+  ['sintegra','Consulta Sintegra'],
+  ['cnpj','Cartão CNPJ'],
+  ['contrato_social','Contrato social'],
+  ['documento_pessoal','Documento pessoal (RG/CNH)'],
+  ['endereco','Comprovante de endereço'],
+  ['procuracao','Procuração'],
+  ['contrato','Contrato de serviço'],
+  ['outros','Outros']
+];
+function propDocLabel(t){ for(var i=0;i<PROP_DOC_TIPOS.length;i++) if(PROP_DOC_TIPOS[i][0]===t) return PROP_DOC_TIPOS[i][1]; return t; }
+
 async function abreProprietario(id){
   var p = PROPMAP[id]; if(!p) return;
   var cts = (await sb.from('manut_prop_contatos').select('*').eq('proprietario_id',id).order('nome')).data||[];
+  var rdoc = await sb.from('manut_proprietario_docs').select('*').eq('proprietario_id',id).order('criado_em',{ascending:false});
+  var pdocs = rdoc.data||[], semTabelaDocs = !!rdoc.error;
+  var pdocsHtml = pdocs.length ? pdocs.map(function(dc){
+    return '<div class="oshist"><span class="oshist__n">📄</span>'+
+      '<div class="oshist__b"><div class="oshist__t">'+esc(propDocLabel(dc.tipo))+(dc.titulo?' · '+esc(dc.titulo):'')+'</div>'+
+      '<div class="oshist__s">'+esc(dc.nome_arquivo||'arquivo')+' · '+dataBR(dc.criado_em)+'</div></div>'+
+      '<button class="btn btn--ghost btn--sm propdoc-ver" data-c="'+esc(dc.caminho)+'">Abrir</button>'+
+      ((temPapel('diretor_tecnico')||ehAdmin()) ? '<button class="btn btn--ghost btn--sm propdoc-del" data-id="'+dc.id+'" title="Remover">🗑️</button>' : '')+
+      '</div>';
+  }).join('') : '<div class="no">Nenhum documento anexado ainda.</div>';
+  var propDocOpts = PROP_DOC_TIPOS.map(function(t){ return '<option value="'+t[0]+'">'+t[1]+'</option>'; }).join('');
   var frota = AERONAVES.filter(function(a){ return a.proprietario_id===id || a.operador_id===id; });
 
   var ctHtml = cts.length ? cts.map(function(c){
@@ -3476,6 +3500,21 @@ async function abreProprietario(id){
          (p.cidade?'<br>'+esc(p.cidade):'')+(p.uf?'/'+esc(p.uf):'')+(p.cep?' · CEP '+esc(p.cep):'')+'</dd>'+
      '</dl></div>'+
      '<div class="box"><h3>👤 Contatos <button class="btn btn--ghost btn--sm" id="add-ct" style="margin-left:auto">+ Contato</button></h3>'+ctHtml+'</div>'+
+     '<div class="box"><h3>📎 Documentos do cliente <span class="c">'+pdocs.length+'</span></h3>'+
+       (semTabelaDocs ? '<div class="no">Os documentos do cliente ainda estão sendo habilitados no sistema.</div>' :
+       pdocsHtml+
+       '<div style="margin-top:12px;padding-top:12px;border-top:1px solid var(--line)">'+
+         '<label class="blk">Anexar documento (PDF ou foto)</label>'+
+         '<div class="row">'+
+           '<div><label class="blk">Tipo</label><select class="in" id="propdoc-tipo">'+propDocOpts+'</select></div>'+
+           '<div><label class="blk">Descrição <span style="font-weight:600;text-transform:none;letter-spacing:0">(opcional)</span></label>'+
+             '<input class="in" id="propdoc-tit" maxlength="120" placeholder="Ex.: consulta de 01/12/2026"></div>'+
+         '</div>'+
+         '<label class="blk" style="margin-top:8px">Arquivo</label>'+
+         '<input class="in" id="propdoc-file" type="file" accept="application/pdf,image/*">'+
+         '<button class="btn btn--blue btn--sm" id="propdoc-up" style="margin-top:10px">⬆️ Anexar</button>'+
+       '</div>')+
+     '</div>'+
      '<div class="box"><h3>✈️ Frota <span class="c">'+frota.length+'</span></h3>'+frHtml+'</div>'+
    '</div></div></div>';
   $("fecha").onclick = function(){ $("modal").innerHTML=''; };
@@ -3505,6 +3544,41 @@ async function abreProprietario(id){
   document.querySelectorAll('[data-aer]').forEach(function(el){
     el.onclick = function(){ abreAeronave(el.dataset.aer); };
   });
+  /* documentos do cliente: abrir por URL assinada (bucket privado), remover com senha/Face ID */
+  document.querySelectorAll('.propdoc-ver').forEach(function(b){
+    b.onclick = async function(){
+      var sr = await sb.storage.from('manutencao').createSignedUrl(b.dataset.c, 3600);
+      if(sr.data && sr.data.signedUrl) window.open(sr.data.signedUrl, '_blank');
+      else toast('Não foi possível abrir o documento.','err');
+    };
+  });
+  document.querySelectorAll('.propdoc-del').forEach(function(b){
+    b.onclick = function(){
+      excluirSeguro('proprietario_doc', b.dataset.id, 'Documento do cliente', function(){ abreProprietario(id); });
+    };
+  });
+  if($("propdoc-up")) $("propdoc-up").onclick = async function(){
+    var f = $("propdoc-file").files[0];
+    if(!f){ toast('Escolha o arquivo (PDF ou foto).','err'); return; }
+    if(f.size > 25*1024*1024){ toast('Arquivo muito grande. O limite é 25 MB.','err'); return; }
+    var tipo = $("propdoc-tipo").value, tit = ($("propdoc-tit").value||'').trim() || null;
+    var ehPdf = (f.type||'').indexOf('pdf')>=0 || /\.pdf$/i.test(f.name);
+    var blob, ctype, ext;
+    if(ehPdf){ blob = f; ctype = 'application/pdf'; ext = 'pdf'; }
+    else if((f.type||'').indexOf('image')===0){ blob = await comprimeImagem(f); ctype = 'image/jpeg'; ext = 'jpg'; }
+    else { toast('Formato não aceito. Envie um PDF ou uma imagem.','err'); return; }
+    var b = this; b.disabled = true; b.textContent = 'Enviando…';
+    var caminho = 'proprietarios/' + id + '/' + tipo + '-' + Date.now() + '.' + ext;
+    var up = await sb.storage.from('manutencao').upload(caminho, blob, {contentType:ctype, cacheControl:'31536000'});
+    if(up.error){ b.disabled=false; b.textContent='⬆️ Anexar'; toast('Erro ao subir: '+up.error.message,'err'); return; }
+    var r = await sb.from('manut_proprietario_docs').insert({
+      proprietario_id:id, tipo:tipo, titulo:tit, nome_arquivo:f.name, caminho:caminho });
+    if(r.error){
+      try{ await sb.storage.from('manutencao').remove([caminho]); }catch(e){}
+      b.disabled=false; b.textContent='⬆️ Anexar'; toast(r.error.message,'err'); return;
+    }
+    toast('Documento anexado ✓','ok'); abreProprietario(id);
+  };
   $("add-ct").onclick = function(){
     abreModal('Novo contato',
       '<label class="blk">Nome *</label><input class="in" id="c-nome">'+
