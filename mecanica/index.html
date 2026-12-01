@@ -1083,6 +1083,10 @@
         <div class="no" style="margin-bottom:12px">OS encerrada é <b>registro definitivo</b>: não reabre e não se edita.
           Se a aeronave voltou — mesmo em garantia — abre-se uma <b>OS nova</b>.</div>
         <div id="arq-lista"></div>
+        <div style="margin-top:16px">
+          <button class="btn btn--ghost btn--sm" id="btn-excl">🗑️ Ver OS excluídas e o motivo</button>
+          <div id="arq-excl" style="margin-top:10px"></div>
+        </div>
       </div>
     </section>
 
@@ -2582,6 +2586,8 @@ function excluirSeguro(tipo, id, label, aposOk){
     '<div style="background:#0b1e42;border:1px solid rgba(255,120,120,.28);border-radius:14px;max-width:390px;width:100%;padding:20px;color:#e6eef7;font-family:inherit">'+
       '<h3 style="margin:0 0 4px;font-size:1.05rem">🗑️ Excluir com segurança</h3>'+
       '<p style="margin:0 0 12px;color:#f3b0a6;font-size:.9rem">Você vai apagar: <b>'+esc(label||'este item')+'</b>. Isso não pode ser desfeito — confirme que é você.</p>'+
+      '<label for="ex-motivo" style="display:block;font-size:.85rem;color:#cfe0f2;margin:0 0 5px">Motivo da exclusão'+(tipo==='os'?' <b style="color:#ff9a8a">*</b>':' (opcional)')+'</label>'+
+      '<textarea id="ex-motivo" rows="3" maxlength="500" placeholder="'+(tipo==='os'?'Ex.: duplicidade — é a mesma OS que a 2026-0025':'Por que está excluindo?')+'" style="'+inp+';resize:vertical;margin-bottom:12px"></textarea>'+
       '<button class="btn btn--blue" id="ex-fid" style="width:100%">🔐 Confirmar com Face ID</button>'+
       '<div style="display:flex;align-items:center;gap:10px;margin:12px 0;color:#8fb4d6;font-size:.8rem"><span style="flex:1;height:1px;background:rgba(127,212,255,.18)"></span>ou a senha<span style="flex:1;height:1px;background:rgba(127,212,255,.18)"></span></div>'+
       '<input id="ex-senha" type="password" placeholder="Sua senha" style="'+inp+'">'+
@@ -2594,6 +2600,17 @@ function excluirSeguro(tipo, id, label, aposOk){
   document.body.appendChild(ov);
   var fecha=function(){ ov.remove(); };
   var msg = ov.querySelector('#ex-msg');
+  var campoMotivo = ov.querySelector('#ex-motivo');
+  /* OS só sai com o motivo escrito (fica no registro de exclusões) */
+  function motivoOk(){
+    var m = (campoMotivo.value||'').trim();
+    if(tipo==='os' && m.length < 5){
+      msg.style.color='#ff9a8a'; msg.textContent='Escreva o motivo da exclusão antes de confirmar.';
+      campoMotivo.focus(); return false;
+    }
+    return true;
+  }
+  if(tipo==='os') setTimeout(function(){ campoMotivo.focus(); }, 50);
   ov.querySelector('#ex-cancel').onclick = fecha;
   ov.onclick=function(e){ if(e.target===ov) fecha(); };
   async function chamaExcluir(payload){
@@ -2601,13 +2618,14 @@ function excluirSeguro(tipo, id, label, aposOk){
     var tok = sess && sess.data && sess.data.session && sess.data.session.access_token;
     var r = await fetch(SB_URL+'/functions/v1/excluir', {
       method:'POST', headers:{'Content-Type':'application/json','Authorization':'Bearer '+tok},
-      body: JSON.stringify(Object.assign({tipo:tipo, id:id}, payload)) });
+      body: JSON.stringify(Object.assign({tipo:tipo, id:id, motivo:(campoMotivo.value||'').trim()}, payload)) });
     if(r.status===404) throw new Error('A função de exclusão ainda não foi publicada no Supabase.');
     var d = await r.json().catch(function(){return null;});
     if(!r.ok || !d || d.erro) throw new Error((d&&d.erro)||'Falha ao excluir.');
     return d;
   }
   ov.querySelector('#ex-fid').onclick = async function(){
+    if(!motivoOk()) return;
     var b=this; b.disabled=true; b.textContent='Aguardando Face ID…';
     try{
       var mod = await import('https://esm.sh/@simplewebauthn/browser@13');
@@ -2624,6 +2642,7 @@ function excluirSeguro(tipo, id, label, aposOk){
     }
   };
   ov.querySelector('#ex-ok').onclick = async function(){
+    if(!motivoOk()) return;
     var s = ov.querySelector('#ex-senha').value;
     if(!s){ msg.style.color='#ff9a8a'; msg.textContent='Digite a senha ou use o Face ID.'; return; }
     var b=this; b.disabled=true; b.textContent='Excluindo…';
@@ -3849,6 +3868,30 @@ function renderArquivo(){
   });
 }
 $("q-arq").addEventListener('input', renderArquivo);
+
+/* OS excluídas: vem do registro de exclusões (quem, quando, como confirmou e o motivo) */
+$("btn-excl").onclick = async function(){
+  var box = $("arq-excl"), b = this;
+  if(box.dataset.aberto){ box.innerHTML=''; delete box.dataset.aberto; b.textContent='🗑️ Ver OS excluídas e o motivo'; return; }
+  b.disabled = true; box.innerHTML = '<div class="empty">Carregando…</div>';
+  var r = await sb.from('manut_exclusoes').select('*').eq('tipo','os').order('criado_em',{ascending:false}).limit(100);
+  b.disabled = false;
+  if(r.error){ box.innerHTML='<div class="empty">Não consegui carregar as OS excluídas.</div>'; return; }
+  var ls = r.data||[], nomes = {};
+  var ids = ls.map(function(x){ return x.quem; }).filter(function(v,i,a){ return v && a.indexOf(v)===i; });
+  if(ids.length){
+    try{ ((await sb.from('perfis').select('id,nome').in('id', ids)).data||[]).forEach(function(p){ nomes[p.id]=p.nome; }); }catch(e){}
+  }
+  box.dataset.aberto = '1'; b.textContent = 'Fechar OS excluídas';
+  if(!ls.length){ box.innerHTML='<div class="empty">Nenhuma OS excluída.</div>'; return; }
+  box.innerHTML = ls.map(function(x){
+    var quando = x.criado_em ? new Date(x.criado_em).toLocaleString('pt-BR',{dateStyle:'short',timeStyle:'short'}) : '—';
+    return '<div class="oshist" style="cursor:default"><span class="oshist__n">🗑️</span>'+
+      '<div class="oshist__b"><div class="oshist__t">'+esc(x.descricao||'OS')+'</div>'+
+      '<div class="oshist__s">Excluída em '+quando+' por '+esc(nomes[x.quem]||'—')+(x.metodo?' ('+(x.metodo==='faceid'?'Face ID':'senha')+')':'')+'</div>'+
+      '<div class="oshist__s" style="color:#ffcf9a;white-space:pre-wrap">Motivo: '+(x.motivo?esc(x.motivo):'<i>não informado (exclusão anterior ao campo)</i>')+'</div></div></div>';
+  }).join('');
+};
 
 /* ============================================================
    HOJE NA OFICINA — a planta do hangar + a fila de cada pessoa
