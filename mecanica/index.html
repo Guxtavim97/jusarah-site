@@ -2336,7 +2336,14 @@ function toast(msg, tipo){
 }
 function dt(s){ if(!s) return '—'; var d=new Date(s);
   return d.toLocaleDateString('pt-BR')+' '+d.toLocaleTimeString('pt-BR',{hour:'2-digit',minute:'2-digit'}); }
-function dataBR(s){ return s ? new Date(s).toLocaleDateString('pt-BR') : '—'; }
+/* Data pura (AAAA-MM-DD, ex.: validade de documento) não passa por new Date():
+   ele lê como meia-noite UTC e, em Rondônia (UTC-4), mostrava um dia antes. */
+function dataBR(s){
+  if(!s) return '—';
+  var m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(s));
+  if(m) return m[3]+'/'+m[2]+'/'+m[1];
+  return new Date(s).toLocaleDateString('pt-BR');
+}
 /* data de hoje no formato do <input type="date"> */
 function hoje(){ var d = new Date();
   return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0'); }
@@ -3670,7 +3677,7 @@ async function abreAeronave(id){
   var docsHtml = docs.length ? docs.map(function(dc){
     var venc = '';
     if(dc.validade){
-      var vencido = new Date(dc.validade) < new Date(new Date().toDateString());
+      var vencido = String(dc.validade).slice(0,10) < new Date().toLocaleDateString('sv-SE');   // compara AAAA-MM-DD no horário local
       venc = ' · vence '+dataBR(dc.validade)+(vencido?' <b style="color:#c0392b">⚠️ VENCIDO</b>':'');
     }
     return '<div class="oshist"><span class="oshist__n">📄</span>'+
