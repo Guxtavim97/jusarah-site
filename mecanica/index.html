@@ -173,6 +173,7 @@
   .tag--prop{background:#e8f5ec;color:var(--green-d)}
   .tag--p1{background:#fdecec;color:var(--danger)}
   .tag--pend{background:#fdf3e0;color:var(--amber)}
+  .tag--cob{background:#fff4d6;color:#8a5a00}
   .empty{color:var(--muted);font-size:.86rem;text-align:center;padding:14px 8px}
 
   /* ---------- MODAL / FICHA DA OS ---------- */
@@ -1004,7 +1005,7 @@
     <!-- ================= VISÃO DO PROCESSO ================= -->
     <section id="view-quadro" class="hidden">
       <div style="margin-bottom:16px">
-        <div class="no">Só OS <b>em andamento</b>. As encerradas vão para o <b>Arquivo</b>.</div>
+        <div class="no">Só OS <b>em andamento</b>. As encerradas ficam na coluna <b>Encerramento</b> até a cobrança ser concluída e depois vão para o <b>Arquivo</b>.</div>
       </div>
       <div class="fbloco"><div class="fase-tit f1">Fase 1 · Recebimento</div>
         <div class="etapas" id="fase1"></div></div>
@@ -3873,6 +3874,12 @@ $("btn-nova-aer").onclick = function(){
 };
 
 /* ---------------- QUADRO ---------------- */
+/* Depois de encerrada (retorno ao serviço) a OS fica no quadro, na coluna
+   Encerramento, com a cobrança em aberto. Só vai para o Arquivo quando o
+   Financeiro ou o Diretor Técnico conclui a cobrança (pedido da Bianca).
+   Sem a coluna no banco (SQL ainda não rodado), tudo fica como antes. */
+function emCobranca(o){ return !!o.encerrada_em && ('cobranca_ok_em' in o) && !o.cobranca_ok_em; }
+function arquivada(o){ return !!o.encerrada_em && !emCobranca(o); }
 async function carregaQuadro(){
   var r = await sb.from('manut_os')
     .select('*, manut_aeronaves(prefixo,modelo,propria), clientes(nome)')
@@ -3887,10 +3894,13 @@ async function carregaQuadro(){
 function renderQuadro(pend){
   /* Só OS EM ANDAMENTO. Encerrada é arquivo — não volta pro quadro. */
   var ativas = OSS.filter(function(o){ return !o.encerrada_em; });
+  var emCob = OSS.filter(emCobranca)
+                 .sort(function(x,y){ return new Date(x.encerrada_em)-new Date(y.encerrada_em); });
   [1,2,3].forEach(function(f){
     var h = '';
     ETAPAS.filter(function(e){ return e.f===f; }).forEach(function(e){
       var lista = ativas.filter(function(o){ return o.etapa===e.n; });
+      if(e.n===ETAPA_FIM) lista = lista.concat(emCob);
       h += '<div class="col col--f'+e.f+(e.gate?' col--gate':'')+'">'+
            '<div class="col__h"><span class="col__n">'+e.n+'</span>'+
            '<span class="col__t">'+(e.gate?'🔒 ':'')+esc(e.t)+'</span>'+
@@ -3906,6 +3916,7 @@ function renderQuadro(pend){
                '<span class="tag '+(o.terceiro?'tag--terc':'tag--prop')+'">'+(o.terceiro?'Terceiro':'Própria')+'</span>'+
                (o.prioridade<=1?'<span class="tag tag--p1">🔴 URGENTE</span>':'')+
                (pend[o.id]?'<span class="tag tag--pend">'+pend[o.id]+' pendência(s)</span>':'')+
+             (emCobranca(o)?'<span class="tag tag--cob">💰 cobrança em aberto · liberada '+dataBR(o.encerrada_em)+'</span>':'')+
              '</div></div>';
       });
       h+='</div></div>';
@@ -3920,7 +3931,7 @@ function renderQuadro(pend){
 
 /* ---------------- ARQUIVO (OS encerradas) ---------------- */
 function renderArquivo(){
-  var arq = OSS.filter(function(o){ return !!o.encerrada_em; })
+  var arq = OSS.filter(arquivada)
                .sort(function(x,y){ return new Date(y.encerrada_em)-new Date(x.encerrada_em); });
   $("arq-n").textContent = arq.length;
   var q = ($("q-arq").value||'').toLowerCase().trim();
@@ -5052,6 +5063,25 @@ async function abreOS(id, scrollRestaurar){
     '<span>O antes e o depois é o que o proprietário mais valoriza — e o que protege a oficina. '+
     'Use vídeo quando o sintoma for som: motor batendo, vibração, ruído de vazamento.</span></div>';
 
+  /* cobrança depois do encerramento: concluir manda para o Arquivo */
+  var cobHtml = '';
+  if(encerrada && ('cobranca_ok_em' in o)){
+    if(!o.cobranca_ok_em){
+      cobHtml = '<div class="box" style="border:1.5px solid #e6c98a;background:#fffaf0">'+
+        '<h3 style="margin-top:0;color:#8a5a00">💰 Cobrança em aberto</h3>'+
+        '<div class="no">A aeronave já foi liberada (retorno ao serviço em <b>'+dt(o.encerrada_em)+'</b>). '+
+        'A OS continua no quadro, na coluna <b>Encerramento</b>, para acertar os valores e enviar o Resumo de Cobrança. '+
+        'Quando terminar, conclua a cobrança e ela vai para o Arquivo.</div>'+
+        (podeFinanceiro()
+          ? '<button class="btn btn--blue btn--sm" id="cob-ok" style="margin-top:10px">✅ Cobrança concluída: mandar para o Arquivo</button>'
+          : '<div class="no" style="margin-top:6px">Quem conclui a cobrança é o Financeiro ou o Diretor Técnico.</div>')+
+      '</div>';
+    } else if(podeFinanceiro()){
+      cobHtml = '<div class="no" style="margin:0 0 12px">🗄️ Cobrança concluída em '+dt(o.cobranca_ok_em)+'. '+
+        '<button class="btn btn--ghost btn--sm" id="cob-volta" style="margin-left:6px">↩️ Voltar para o quadro (cobrança em aberto)</button></div>';
+    }
+  }
+
   var html =
    '<div class="ov" id="ov"><div class="sheet"><div class="sheet__h">'+
     '<div><h2>'+esc(codOS(o))+' · '+esc(a.prefixo||'')+'</h2>'+
@@ -5068,6 +5098,7 @@ async function abreOS(id, scrollRestaurar){
     ((temPapel('diretor_tecnico')||ehAdmin()) ? '<button class="btn btn--ghost btn--sm" id="os-del" style="color:#ff9a8a">🗑️ Excluir OS</button>' : '')+
     '<button class="btn btn--ghost btn--sm" id="fecha">Fechar</button></div>'+
    '<div class="sheet__b">'+
+     cobHtml+
      (abertas.length ? '<div class="box" style="border:1.5px solid #e6b8b8;background:#fdf3f3"><h3 style="color:#b03030;margin-top:0">⚠️ '+abertas.length+' pendência(s) aberta(s)</h3>'+
         abertas.map(function(p){ return '<div style="padding:3px 0;font-size:.92rem">• <b>'+esc(p.descricao)+'</b>'+(p.motivo?' — '+esc(p.motivo):'')+'</div>'; }).join('')+
         '<div class="no" style="margin-top:6px">Precisa ser resolvida para concluir a OS.</div></div>' : '')+
@@ -5183,6 +5214,16 @@ async function abreOS(id, scrollRestaurar){
   };
   $("fecha").onclick = function(){ $("modal").innerHTML=''; };
   $("ov").onclick = function(e){ if(e.target.id==='ov') $("modal").innerHTML=''; };
+  async function marcaCobranca(ok, b){
+    b.disabled = true;
+    var r = await sb.rpc('manut_cobranca_concluida', { p_os: id, p_ok: ok });
+    b.disabled = false;
+    if(r.error){ toast(r.error.message,'err'); return; }
+    toast(ok ? 'Cobrança concluída. A OS foi para o Arquivo.' : 'A OS voltou para o quadro, com a cobrança em aberto.', 'ok');
+    recarrega();
+  }
+  if($("cob-ok")) $("cob-ok").onclick = function(){ marcaCobranca(true, this); };
+  if($("cob-volta")) $("cob-volta").onclick = function(){ marcaCobranca(false, this); };
   /* ===== COBRAR O PROPRIETÁRIO =========================================
      Muita OS para esperando algo que só o dono resolve (peça, autorização).
      O fazendeiro raramente fica olhando o link — então a equipe manda um
