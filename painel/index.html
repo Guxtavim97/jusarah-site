@@ -824,6 +824,14 @@
           <div class="field"><label>Válida até <span class="opt">(opcional)</span></label><input type="date" id="pr-validade"></div>
         </div>
         <div class="field">
+          <label>Como mostrar os valores <span class="opt">(cliente mais formal? tire o desconto)</span></label>
+          <select id="pr-exibe">
+            <option value="desconto">Total com desconto (de R$ … por R$ …, −15%)</option>
+            <option value="total">Só o total, sem desconto</option>
+            <option value="itens">Só o preço de cada serviço, sem total</option>
+          </select>
+        </div>
+        <div class="field">
           <label>Mensagem personalizada <span class="opt">(aparece no topo da proposta — já vem pronta, é só usar ou editar)</span></label>
           <div class="msg-picks">
             <button type="button" class="msg-pick" data-msg="0">💚 Calorosa</button>
@@ -1808,7 +1816,7 @@ function parseValor(v){
 }
 
 /* Tipos de aplicação já prontos (o usuário só seleciona) */
-var TIPOS_APLIC = ["Pulverização","Inseticida","Fungicida","Pós-emergente","Herbicida","Dessecação","Adubação / Fertilizante","Semeadura","Combate a incêndio"];
+var TIPOS_APLIC = ["Pulverização","Inseticida","Fungicida","Pós-emergente","Herbicida","Dessecação","Adubação / Fertilizante","Sólidos","Semeadura","Combate a incêndio"];
 
 function addItem(container, preset){
   preset = preset || {};
@@ -1817,7 +1825,10 @@ function addItem(container, preset){
   var card = document.createElement('div');
   card.className = 'prop-item-card';
   var opts = '<option value="">— tipo de aplicação —</option>' +
-    TIPOS_APLIC.map(function(t){ return '<option'+(preset.servico===t?' selected':'')+'>'+t+'</option>'; }).join('');
+    TIPOS_APLIC.map(function(t){ return '<option'+(preset.servico===t?' selected':'')+'>'+t+'</option>'; }).join('') +
+    /* servico salvo que nao esta na lista (escrito a mao) continua aparecendo */
+    (preset.servico && TIPOS_APLIC.indexOf(preset.servico)<0 ? '<option selected>'+esc(preset.servico)+'</option>' : '') +
+    '<option value="__outro">✏️ Outro (escrever o nome)</option>';
   var uni = preset.unidade || 'ha';
   card.innerHTML =
     '<div class="prop-item-top">' +
@@ -1832,6 +1843,15 @@ function addItem(container, preset){
     '</div>' +
     '<select class="pi-unidade"><option value="ha"'+(uni==='ha'?' selected':'')+'>preço por hectare (× hectares)</option><option value="fixo"'+(uni==='fixo'?' selected':'')+'>valor fechado</option></select>';
   card.querySelector('.prop-rm').addEventListener('click', function(){ card.remove(); atualizaTotais(); });
+  var selS = card.querySelector('.pi-servico');
+  selS.addEventListener('change', function(){
+    if(selS.value !== '__outro') return;
+    var n = (prompt('Nome do serviço, do jeito que vai aparecer na proposta:') || '').trim();
+    if(!n){ selS.value = ''; return; }
+    var o = document.createElement('option'); o.textContent = n;
+    selS.insertBefore(o, selS.querySelector('option[value="__outro"]'));
+    selS.value = n;
+  });
   container.appendChild(card);
 }
 
@@ -1984,6 +2004,9 @@ function atualizaTotais(){
     var el = card.querySelector('.pl-total'); if(!el) return;
     var r = planoTotal(card), t = r.total;
     if(t<=0){ el.innerHTML=''; return; }
+    var modo = $('pr-exibe').value;
+    if(modo === 'itens'){ el.innerHTML = '<span class="pl-t-lab">O cliente vê:</span> só o preço de cada serviço, sem total'; return; }
+    if(modo === 'total'){ el.innerHTML = '<span class="pl-t-lab">O cliente vê:</span> total <b>'+brlP(t)+'</b> (sem desconto)'; return; }
     var cheio = Math.ceil(t*1.15/10)*10;
     el.innerHTML = '<span class="pl-t-lab">O cliente vê:</span> de <s>'+brlP(cheio)+'</s> por <b>'+brlP(t)+'</b>' +
       (r.ha>0 ? ' <small>≈ '+brlP(t/r.ha)+'/ha · '+r.ha.toLocaleString('pt-BR')+' ha</small>' : '') + ' <em>−15%</em>';
@@ -1992,6 +2015,7 @@ function atualizaTotais(){
 $('planos-wrap').addEventListener('input', atualizaTotais);
 $('planos-wrap').addEventListener('change', atualizaTotais);
 $('pr-area').addEventListener('input', atualizaTotais);
+$('pr-exibe').addEventListener('change', atualizaTotais);
 
 function geraCodigo(){
   var c = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789', s = '';
@@ -2059,6 +2083,7 @@ $('btn-gerar-prop').addEventListener('click', async function(){
       nome: card.querySelector('.pl-nome').value.trim() || "Plano",
       tagline: card.querySelector('.pl-tag').value.trim(),
       recomendado: card.querySelector('.pl-rec input').checked,
+      exibe: $('pr-exibe').value || 'desconto',
       itens: itens
     });
   });
@@ -2224,6 +2249,7 @@ function marcaModoEdicao(p){
 function limpaFormProposta(){
   ['pr-nome','pr-whats','pr-cpf','pr-fazenda','pr-local','pr-area','pr-validade','pr-msg']
     .forEach(function(id){ var e=$(id); if(e) e.value=''; });
+  $('pr-exibe').value = 'desconto';
   $('planos-wrap').innerHTML = '';
   PLANOS_DEF.forEach(function(pl){ criaPlanoCard(pl); });
   document.querySelectorAll('#pr-avioes input:checked').forEach(function(c){ c.checked = false; });
@@ -2245,6 +2271,7 @@ function preencheDaProposta(p){
 
   $('planos-wrap').innerHTML = '';
   var planos = (p.planos && p.planos.length) ? p.planos : [];
+  $('pr-exibe').value = (planos[0] && planos[0].exibe) || 'desconto';
   if(!planos.length) PLANOS_DEF.forEach(function(pl){ criaPlanoCard(pl); });
   planos.forEach(function(pl){
     var card = criaPlanoCard({ nome:pl.nome, tag:pl.tagline, rec:!!pl.recomendado });

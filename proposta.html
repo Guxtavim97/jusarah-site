@@ -566,16 +566,19 @@
     planos.forEach(function(pl){
       var total=(pl.itens||[]).reduce(function(s,it){return s+itemVal(it,area);},0);
       var cheio=Math.ceil(total*1.15/10)*10, economia=cheio-total;
+      /* desconto (padrao) | total (sem desconto) | itens (so o preco de cada servico) */
+      var modo=pl.exibe||'desconto';
       var card=document.createElement('div');
       card.className='plan'+(pl.recomendado?' rec':'');
       var lis=(pl.itens||[]).map(function(){return '<li><span class="pl-lab"></span><b></b></li>';}).join('');
       card.innerHTML=(pl.recomendado?'<div class="plan__badge">⭐ Recomendado</div>':'')+
         '<div class="plan__name"></div><div class="plan__tag"></div>'+
+        (modo==='itens' ? '' :
         '<div class="plan__price">'+
-          (total>0?'<span class="plan__from">de <s>'+brl(cheio)+'</s> por</span>':'')+
+          (modo==='desconto'&&total>0?'<span class="plan__from">de <s>'+brl(cheio)+'</s> por</span>':'')+
           '<div class="plan__total">'+brl(total)+'</div>'+
-          (economia>0?'<span class="plan__save">🌱 você economiza '+brl(economia)+' &nbsp;·&nbsp; −15%</span>':'')+
-        '</div>'+
+          (modo==='desconto'&&economia>0?'<span class="plan__save">🌱 você economiza '+brl(economia)+' &nbsp;·&nbsp; −15%</span>':'')+
+        '</div>')+
         '<ul class="plan__items">'+lis+'</ul>'+
         '<button class="plan__btn">Escolher este plano</button>';
       card.querySelector('.plan__name').textContent=pl.nome||"Plano";
@@ -635,7 +638,8 @@
     var html = '';
     (Array.isArray(p.planos)?p.planos:[]).forEach(function(pl){
       var total=(pl.itens||[]).reduce(function(s,it){ return s+itemVal(it,area); },0);
-      var cheio=Math.ceil(total*1.15/10)*10, eco=cheio-total;
+      var cheio=Math.ceil(total*1.15/10)*10, eco=cheio-total, modo=pl.exibe||'desconto';
+      if(modo!=='desconto') eco=0;
       var linhas=(pl.itens||[]).map(function(it){
         var ap=Math.max(1,parseInt(it.aplicacoes)||1), q=itemQtd(it,area), det=[];
         if(it.vazao) det.push(esc(fmtVazao(it.vazao)));
@@ -650,8 +654,9 @@
         '<table class="d-tab">'+
           '<thead><tr><th>Aplicação</th><th>Detalhe</th><th class="r">Valor</th></tr></thead>'+
           '<tbody>'+linhas+'</tbody>'+
+          (modo==='itens' ? '' :
           '<tfoot><tr><td colspan="2">Total'+(eco>0?'<br><span class="d-eco">Economia de '+brl(eco)+'  ·  −15%</span>':'')+'</td>'+
-          '<td class="r"><span class="d-tot">'+(total>0?'<span class="d-de"><s>'+brl(cheio)+'</s></span>':'')+brl(total)+'</span></td></tr></tfoot>'+
+          '<td class="r"><span class="d-tot">'+(modo==='desconto'&&total>0?'<span class="d-de"><s>'+brl(cheio)+'</s></span>':'')+brl(total)+'</span></td></tr></tfoot>')+
         '</table>'+
       '</div>';
     });
@@ -674,7 +679,7 @@
       "*Produtor:* "+P.produtor+"%0A"+
       (P.fazenda?("*Fazenda:* "+P.fazenda+"%0A"):"")+(P.local?("*Local:* "+P.local+"%0A"):"")+
       (area?("*Área:* "+area.toLocaleString('pt-BR')+" ha%0A"):"")+
-      "%0A*Plano escolhido:* "+(pl.nome||"Plano")+"%0A"+linhas+"%0A%0A*Total:* "+brl(total)+"%0A%0APodemos seguir? 🌱";
+      "%0A*Plano escolhido:* "+(pl.nome||"Plano")+"%0A"+linhas+(pl.exibe==='itens'?'':"%0A%0A*Total:* "+brl(total))+"%0A%0APodemos seguir? 🌱";
     var waUrl="https://wa.me/"+JUSARAH_WPP+"?text="+msg;
     var pnome=(P.produtor||"").split(' ')[0];
     document.getElementById('celebra-h').textContent="Parabéns"+(pnome?(", "+pnome):"")+"! 🎉";
